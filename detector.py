@@ -1,4 +1,3 @@
-import math
 import os
 import urllib.request
 
@@ -26,12 +25,10 @@ options = vision.GestureRecognizerOptions(
 recognizer = vision.GestureRecognizer.create_from_options(options)
 
 INDEX_FINGER_TIP = 8
-MIDDLE_FINGER_TIP = 12
-THUMB_TIP = 4
 
 
-def heavy_subprogram_detect(frame, mouse_active=False):
-    """Returns 'PALM', 'VICTORY', ('CLICK', (x,y)), or the index fingertip (x, y) coordinate tuple."""
+def heavy_subprogram_detect(frame):
+    """Returns 'PALM', 'VICTORY', or the index fingertip (x, y) coordinate tuple."""
     rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
     mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
 
@@ -62,17 +59,6 @@ def heavy_subprogram_detect(frame, mouse_active=False):
 
     index_tip = first_hand_landmarks[INDEX_FINGER_TIP]
     index_pos = (int(index_tip.x * w), int(index_tip.y * h))
-
-    # 3. Middle and Thumb Pinch Check (Left Click) - ONLY checked if mouse is active
-    if mouse_active:
-        thumb = first_hand_landmarks[THUMB_TIP]
-        middle = first_hand_landmarks[MIDDLE_FINGER_TIP]
-
-        # Calculate normalized distance between thumb and middle finger
-        pinch_dist = math.hypot(thumb.x - middle.x, thumb.y - middle.y)
-
-        if pinch_dist < 0.05:
-            return ("CLICK", index_pos)
 
     # Return pure index fingertip tuple for tracking & mouse control
     return index_pos

@@ -41,9 +41,15 @@ smooth_abs_x = None
 smooth_abs_y = None
 RE_SWIPE_VELOCITY_LIMIT = 100
 
-# Left click variables
-last_click_time = 0
-CLICK_COOLDOWN = 0.4
+# Dwell-to-click variables (two-phase: hold -> charge -> one-shot left click)
+HOLD_DURATION = 0.5
+CHARGE_DURATION = 0.5
+DWELL_RADIUS = 20.0
+
+dwell_state = "IDLE"  # "IDLE" | "HOLDING" | "CHARGING" | "CLICKED_LATCHED"
+dwell_anchor_screen = None
+dwell_anchor_frame = None
+dwell_phase_start = None
 
 STATUS_FILE = "/tmp/swipe_status.txt"
 
@@ -67,14 +73,72 @@ def scroll_mouse(direction, multiplier=2):
     x11_display.sync()
 
 
-def perform_left_click():
-    global last_click_time
-    current_time = time.time()
-    if current_time - last_click_time > CLICK_COOLDOWN:
-        xtest.fake_input(x11_display, X.ButtonPress, 1)
-        xtest.fake_input(x11_display, X.ButtonRelease, 1)
-        x11_display.sync()
-        last_click_time = current_time
+def perform_left_click(x=None, y=None):
+    if x is not None and y is not None:
+        xtest.fake_input(x11_display, X.MotionNotify, x=x, y=y)
+    xtest.fake_input(x11_display, X.ButtonPress, 1)
+    xtest.fake_input(x11_display, X.ButtonRelease, 1)
+    x11_display.sync()
+
+
+def reset_dwell():
+    global dwell_state, dwell_anchor_screen, dwell_anchor_frame, dwell_phase_start
+    dwell_state = "IDLE"
+    dwell_anchor_screen = None
+    dwell_anchor_frame = None
+    dwell_phase_start = None
+
+
+def draw_dwell_circle(frame, center, progress):
+    cx, cy = center
+    cv2.circle(frame, (cx, cy), 4, (0, 255, 255), -1)
+    cv2.circle(frame, (cx, cy), 14, (0, 200, 255), 1)
+    angle = int(360 * max(0.0, min(1.0, progress)))
+    if angle > 0:
+        cv2.ellipse(frame, (cx, cy), (14, 14), -90, 0, angle, (0, 255, 0), 2)
+
+
+def update_dwell_click(frame, index_pos, frame_w, frame_h):
+    global dwell_state, dwell_anchor_screen, dwell_anchor_frame, dwell_phase_start
+    x, y = index_pos
+    target_x = (x / frame_w) * SCREEN_WIDTH
+    target_y = (y / frame_h) * SCREEN_HEIGHT
+    now = time.monotonic()
+
+    if dwell_anchor_screen is None:
+        dwell_anchor_screen = (target_x, target_y)
+        dwell_anchor_frame = index_pos
+        dwell_phase_start = now
+        dwell_state = "HOLDING"
+        return
+
+    dist = math.hypot(
+        target_x - dwell_anchor_screen[0], target_y - dwell_anchor_screen[1]
+    )
+    if dist > DWELL_RADIUS:
+        dwell_anchor_screen = (target_x, target_y)
+        dwell_anchor_frame = index_pos
+        dwell_phase_start = now
+        dwell_state = "HOLDING"
+        return
+
+    if dwell_state == "CLICKED_LATCHED":
+        return
+
+    if dwell_state == "HOLDING":
+        if now - dwell_phase_start >= HOLD_DURATION:
+            dwell_state = "CHARGING"
+            dwell_phase_start = now
+        return
+
+    if dwell_state == "CHARGING":
+        progress = min(1.0, (now - dwell_phase_start) / CHARGE_DURATION)
+        draw_dwell_circle(frame, dwell_anchor_frame, progress)
+        if progress >= 1.0:
+            click_x = max(0, min(SCREEN_WIDTH, round(dwell_anchor_screen[0])))
+            click_y = max(0, min(SCREEN_HEIGHT, round(dwell_anchor_screen[1])))
+            perform_left_click(click_x, click_y)
+            dwell_state = "CLICKED_LATCHED"
 
 
 def move_mouse_pointer(index_pos, frame_w, frame_h):
@@ -196,7 +260,7 @@ def main():
 
     write_status("ALL: OFF")
     print(
-        "Tracker running. Open Palm = Toggle Swipe | Victory Sign = Toggle Mouse | Pinch Middle+Thumb = Left Click."
+        "Tracker running. Open Palm = Toggle Swipe | Victory Sign = Toggle Mouse | Hold Index Finger = Dwell Left Click."
     )
 
     try:
@@ -208,8 +272,7 @@ def main():
             frame = cv2.flip(frame, 1)
             h, w, _ = frame.shape
 
-            # Pass mouse_active state directly into the detector
-            result = heavy_subprogram_detect(frame, mouse_active)
+            result = heavy_subprogram_detect(frame)
             current_time = time.time()
 
             if result == "PALM":
@@ -217,6 +280,7 @@ def main():
                     swipe_active = not swipe_active
                     last_toggle_time = current_time
                     traverse_point.clear()
+                    reset_dwell()
                     update_i3_status()
                     print(
                         f"[INFO] Swipe Mode: {'ACTIVATED' if swipe_active else 'DEACTIVATED'}"
@@ -229,23 +293,14 @@ def main():
                     prev_cursor_pos = None
                     smooth_abs_x = None
                     smooth_abs_y = None
+                    reset_dwell()
                     update_i3_status()
                     print(
                         f"[INFO] Mouse Mode (ABSOLUTE): {'ACTIVATED' if mouse_active else 'DEACTIVATED'}"
                     )
 
             elif isinstance(result, tuple):
-                is_click = False
-
-                if (
-                    len(result) == 2
-                    and isinstance(result[0], str)
-                    and result[0] == "CLICK"
-                ):
-                    index_pos = result[1]
-                    is_click = True
-                else:
-                    index_pos = result
+                index_pos = result
 
                 # Handle Swipe logic
                 if swipe_active:
@@ -256,9 +311,12 @@ def main():
 
                 # Handle Absolute Mouse movement logic
                 if mouse_active:
+                    was_initialized = prev_cursor_pos is not None
                     move_mouse_pointer(index_pos, w, h)
-                    if is_click:
-                        perform_left_click()
+                    if swipe_active:
+                        reset_dwell()
+                    elif was_initialized:
+                        update_dwell_click(frame, index_pos, w, h)
 
             else:
                 if swipe_active:
@@ -269,6 +327,7 @@ def main():
                     prev_cursor_pos = None
                     smooth_abs_x = None
                     smooth_abs_y = None
+                reset_dwell()
 
             # cv2.imshow("Hand Tracker", frame)
             if cv2.waitKey(1) == 27:
