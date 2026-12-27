@@ -5,10 +5,9 @@ import time
 from collections import deque
 
 import cv2
+from detector import heavy_subprogram_detect
 from Xlib import X, display
 from Xlib.ext import xtest
-
-from detector import heavy_subprogram_detect
 
 # --- TOP CONFIGURATION PARAMETERS ---
 SCREEN_WIDTH = 1920
@@ -44,7 +43,7 @@ RE_SWIPE_VELOCITY_LIMIT = 100
 
 # Left click variables
 last_click_time = 0
-CLICK_COOLDOWN = 0.4  
+CLICK_COOLDOWN = 0.4
 
 STATUS_FILE = "/tmp/swipe_status.txt"
 
@@ -56,7 +55,7 @@ def write_status(text):
         subprocess.run(
             ["pkill", "-SIGRTMIN+10", "i3blocks"], capture_output=True, check=False
         )
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
 
 
@@ -111,8 +110,8 @@ def move_mouse_pointer(index_pos, frame_w, frame_h):
     smooth_abs_x = smooth_abs_x * (1.0 - alpha) + target_x * alpha
     smooth_abs_y = smooth_abs_y * (1.0 - alpha) + target_y * alpha
 
-    final_x = max(0, min(SCREEN_WIDTH, int(round(smooth_abs_x))))
-    final_y = max(0, min(SCREEN_HEIGHT, int(round(smooth_abs_y))))
+    final_x = max(0, min(SCREEN_WIDTH, round(smooth_abs_x)))
+    final_y = max(0, min(SCREEN_HEIGHT, round(smooth_abs_y)))
 
     xtest.fake_input(x11_display, X.MotionNotify, x=final_x, y=final_y)
     x11_display.sync()
@@ -237,8 +236,12 @@ def main():
 
             elif isinstance(result, tuple):
                 is_click = False
-                
-                if len(result) == 2 and isinstance(result[0], str) and result[0] == "CLICK":
+
+                if (
+                    len(result) == 2
+                    and isinstance(result[0], str)
+                    and result[0] == "CLICK"
+                ):
                     index_pos = result[1]
                     is_click = True
                 else:
@@ -256,7 +259,7 @@ def main():
                     move_mouse_pointer(index_pos, w, h)
                     if is_click:
                         perform_left_click()
-                        
+
             else:
                 if swipe_active:
                     missing_frames += 1
@@ -267,6 +270,7 @@ def main():
                     smooth_abs_x = None
                     smooth_abs_y = None
 
+            # cv2.imshow("Hand Tracker", frame)
             if cv2.waitKey(1) == 27:
                 break
     finally:
