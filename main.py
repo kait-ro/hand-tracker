@@ -12,6 +12,11 @@ from Xlib.ext import xtest
 # --- TOP CONFIGURATION PARAMETERS ---
 SCREEN_WIDTH = 1920
 SCREEN_HEIGHT = 1200
+SCREEN_ASPECT = SCREEN_WIDTH / SCREEN_HEIGHT
+ACTIVE_BOX_SCALE = 0.5  # Change this one value to tune the active camera area.
+
+if not 0.0 < ACTIVE_BOX_SCALE <= 1.0:
+    raise ValueError("ACTIVE_BOX_SCALE must be greater than 0 and at most 1.0")
 
 traverse_point = deque(maxlen=15)
 
@@ -141,12 +146,37 @@ def update_dwell_click(frame, index_pos, frame_w, frame_h):
             dwell_state = "CLICKED_LATCHED"
 
 
+def active_box_bounds(frame_w, frame_h):
+    if frame_w <= 0 or frame_h <= 0:
+        raise ValueError("Frame dimensions must be positive")
+
+    max_box_w = min(frame_w, frame_h * SCREEN_ASPECT)
+    max_box_h = max_box_w / SCREEN_ASPECT
+    box_w = max_box_w * ACTIVE_BOX_SCALE
+    box_h = max_box_h * ACTIVE_BOX_SCALE
+    box_x1 = (frame_w - box_w) / 2
+    box_y1 = (frame_h - box_h) / 2
+    return box_x1, box_y1, box_w, box_h
+
+
+def draw_active_box(frame, frame_w, frame_h):
+    box_x1, box_y1, box_w, box_h = active_box_bounds(frame_w, frame_h)
+    x1 = max(0, min(frame_w - 1, round(box_x1)))
+    y1 = max(0, min(frame_h - 1, round(box_y1)))
+    x2 = max(0, min(frame_w - 1, round(box_x1 + box_w)))
+    y2 = max(0, min(frame_h - 1, round(box_y1 + box_h)))
+    cv2.rectangle(frame, (x1, y1), (x2, y2), (255, 0, 0), 2)
+
+
 def move_mouse_pointer(index_pos, frame_w, frame_h):
     global prev_cursor_pos, smooth_abs_x, smooth_abs_y
     x, y = index_pos
 
-    target_x = (x / frame_w) * SCREEN_WIDTH
-    target_y = (y / frame_h) * SCREEN_HEIGHT
+    box_x1, box_y1, box_w, box_h = active_box_bounds(frame_w, frame_h)
+    norm_x = max(0.0, min(1.0, (x - box_x1) / box_w))
+    norm_y = max(0.0, min(1.0, (y - box_y1) / box_h))
+    target_x = norm_x * (SCREEN_WIDTH - 1)
+    target_y = norm_y * (SCREEN_HEIGHT - 1)
 
     if prev_cursor_pos is None:
         prev_cursor_pos = (x, y)
@@ -174,8 +204,8 @@ def move_mouse_pointer(index_pos, frame_w, frame_h):
     smooth_abs_x = smooth_abs_x * (1.0 - alpha) + target_x * alpha
     smooth_abs_y = smooth_abs_y * (1.0 - alpha) + target_y * alpha
 
-    final_x = max(0, min(SCREEN_WIDTH, round(smooth_abs_x)))
-    final_y = max(0, min(SCREEN_HEIGHT, round(smooth_abs_y)))
+    final_x = max(0, min(SCREEN_WIDTH - 1, round(smooth_abs_x)))
+    final_y = max(0, min(SCREEN_HEIGHT - 1, round(smooth_abs_y)))
 
     xtest.fake_input(x11_display, X.MotionNotify, x=final_x, y=final_y)
     x11_display.sync()
@@ -329,6 +359,9 @@ def main():
                     smooth_abs_y = None
                 reset_dwell()
 
+            # To preview: uncomment the draw call and cv2.imshow below.
+            # draw_active_box(frame, w, h)
+            # Active-box rectangle drawing code ends at line 168 (cv2.rectangle).
             # cv2.imshow("Hand Tracker", frame)
             if cv2.waitKey(1) == 27:
                 break
